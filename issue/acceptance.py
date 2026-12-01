@@ -4,6 +4,7 @@ import sqlite3
 from admission.eligibility import find_fulfillable_assignment
 from admission.queries import pending_commitments
 from contracts import BusinessError
+from counter.holds import grouped_line_ids
 from draft.lines import require_line
 from draft.revisions import require_frozen_revision
 from issue.claims import FormalClaim, insert_formal_claim, issued_line_ids
@@ -23,7 +24,13 @@ def issue_line(db: sqlite3.Connection, payload: dict) -> dict:
     require_line(db, revision, line_id)
     if line_id in issued_line_ids(db, revision):
         raise BusinessError(409, "already_issued", revision=revision, line_id=line_id)
-    pending = [commitment.line_id for commitment in pending_commitments(db, revision)]
+    if line_id in grouped_line_ids(db, revision):
+        raise BusinessError(409, "counter_pair_pending", revision=revision, line_id=line_id)
+    pending = [
+        commitment.line_id
+        for commitment in pending_commitments(db, revision)
+        if commitment.line_id not in grouped_line_ids(db, revision)
+    ]
     if line_id not in pending:
         raise BusinessError(409, "not_admitted", revision=revision, line_id=line_id)
 

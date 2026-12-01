@@ -7,7 +7,11 @@ import sqlite3
 
 from admission.commitments import initialize_commitments
 from admission.requests import admit_line
-from contracts import BusinessError
+from contracts import BusinessError, HttpResult
+from counter.desk import counter_handoff, counter_load
+from counter.credentials import resolve_policy
+from counter.main_desk import counter_status, open_counter_pair, reconcile_counter
+from counter.tables import initialize_counter_tables
 from draft.clips import initialize_clips
 from draft.freeze import freeze_revision
 from draft.lines import initialize_lines
@@ -27,7 +31,7 @@ from review.observations import initialize_observations, register_observation
 INITIALIZERS = (
     initialize_revisions, initialize_lines, initialize_clips, initialize_observations,
     initialize_coverage, initialize_commitments, initialize_claims, initialize_receipts,
-    initialize_manifests,
+    initialize_manifests, initialize_counter_tables,
 )
 OPERATIONS = {
     "freeze": (True, freeze_revision),
@@ -38,6 +42,15 @@ OPERATIONS = {
     "receipt": (False, get_receipt),
     "seal": (True, seal_edition),
     "delivery": (False, get_delivery),
+    "counter-pair": (True, open_counter_pair),
+    "counter-load": (True, counter_load),
+    "counter-handoff": (True, counter_handoff),
+    "counter-reconcile": (True, reconcile_counter),
+    "counter-status": (False, counter_status),
+}
+COUNTER_OPERATIONS = {
+    "counter-pair", "counter-load", "counter-handoff",
+    "counter-reconcile", "counter-status",
 }
 MAX_BODY_BYTES = 1024 * 1024
 logger = logging.getLogger(__name__)
@@ -61,7 +74,8 @@ def initialize_database(database) -> None:
             initialize(db)
 
 
-def dispatch_request(database, operation: str, payload: dict) -> tuple[int, dict]:
+def dispatch_request(database, operation: str, payload: dict, *,
+                     counter_role: str | None = None, policy: str | None = None) -> tuple[int, dict]:
     route = OPERATIONS.get(operation)
     if route is None:
         return 404, {"error": "unknown_operation"}
@@ -69,7 +83,10 @@ def dispatch_request(database, operation: str, payload: dict) -> tuple[int, dict
     try:
         with closing(_connect(database)) as db, db:
             db.execute("BEGIN IMMEDIATE" if writes else "BEGIN")
-            result = handle(db, payload)
+            if operation in COUNTER_OPERATIONS:
+                result = handle(db, payload, role=counter_role, policy=policy)
+            else:
+                result = handle(db, payload)
     except BusinessError as error:
         return error.status, error.payload()
     except sqlite3.Error as error:
@@ -78,6 +95,8 @@ def dispatch_request(database, operation: str, payload: dict) -> tuple[int, dict
             return 503, {"error": "database_busy"}
         logger.exception("Storage failed during %s", operation)
         return 500, {"error": "database_error"}
+    if isinstance(result, HttpResult):
+        return result.status, result.payload
     # A refusal by admission is itself a committed decision.
     if operation == "admit" and result["approved"] is False:
         return 409, result
@@ -140,7 +159,11 @@ class WorkroomRequestHandler(BaseHTTPRequestHandler):
         return payload
 
     def handle_operation(self, operation: str, payload: dict) -> tuple[int, dict]:
-        return dispatch_request(self.server.database, operation, payload)
+        return dispatch_request(
+            self.server.database, operation, payload,
+            counter_role=getattr(self.server, "counter", None),
+            policy=getattr(self.server, "policy", None),
+        )
 
     def write_json(self, status: int, payload: dict) -> None:
         encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -155,9 +178,12 @@ class WorkroomRequestHandler(BaseHTTPRequestHandler):
 
 
 class WorkroomHTTPServer(ThreadingHTTPServer):
-    def __init__(self, database, port: int, handler=WorkroomRequestHandler):
+    def __init__(self, database, port: int, handler=WorkroomRequestHandler, *,
+                 counter: str | None = None, policy: str | None = None):
         initialize_database(database)
         self.database = database
+        self.counter = counter
+        self.policy = resolve_policy(policy)
         super().__init__(("127.0.0.1", port), handler)
 
 
@@ -165,10 +191,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the Qingxi spoken edition workroom")
     parser.add_argument("--database", default="workroom.sqlite3")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--counter", choices=("east", "west"), default=None,
+                        help="Run this process as the named counter cabinet")
+    parser.add_argument("--policy", choices=("first_confirmed", "east_after_both"),
+                        default=None, help="Fixed adoption policy for the main desk")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
-    with WorkroomHTTPServer(args.database, args.port) as server:
+    with WorkroomHTTPServer(
+        args.database, args.port, WorkroomRequestHandler,
+        counter=args.counter, policy=args.policy,
+    ) as server:
         print(f"Workroom listening at http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

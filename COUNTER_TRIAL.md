@@ -2,6 +2,8 @@
 
 主台沿用 README 的启动方式、JSON 约定和旧业务入口。东、西柜各用一个独立的 SQLite 文件，分别以 `python3 -B -m edition.service --database east.sqlite3 --port 0 --counter east` 和 `python3 -B -m edition.service --database west.sqlite3 --port 0 --counter west` 启动。`--port 0` 时各端沿用原启动地址提示 `Workroom listening at http://127.0.0.1:<port>`。柜台装妥后，实交和封未交在主台停机期间照办。
 
+采用口径在主台启动时公布并固定：`edition.service` 的 `--policy` 可取 `first_confirmed`（默认）或 `east_after_both`，也可用环境变量 `COUNTER_POLICY` 指定（CLI 参数优先）。`/counter-status` 与组状态中的 `policy` 回显该口径；每组开组时把当时的固定口径记入组记录，重开服务或重放核回均不改变。`python3 -B counter_day.py trial --policy east_after_both`（或 `COUNTER_POLICY=east_after_both python3 -B counter_day.py trial`）可复演等齐口径；不带参数时按默认 `first_confirmed` 复演，演练脚本按回显的 `policy` 自适应两种口径。
+
 ## 值班员的请求
 
 各入口使用 POST JSON。`east` 和 `west` 在开组请求中是实听任次标识。任次须来自本稿、有效且实际覆盖所报讲词。每稿最多办成一组。占用已正式采用的任次或使其他已准入讲词无法共同取得独立依据时，开组返回 409，原准入和签发资格不变。

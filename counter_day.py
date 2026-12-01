@@ -1,6 +1,7 @@
 import argparse
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import select
 import subprocess
@@ -8,6 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from edition.service import WorkroomHTTPServer, WorkroomRequestHandler
+from counter.tables import POLICIES
 from workday import check, post
 
 
@@ -138,9 +140,17 @@ def main():
     parser.add_argument("action", choices=("serve", "baseline", "trial"))
     parser.add_argument("--host", choices=("127.0.0.1",), default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--policy", choices=POLICIES, default=None,
+                        help="Fixed adoption policy for the main desk")
     args = parser.parse_args()
+    if args.policy is not None:
+        # The trial spawns edition.service subprocesses; they resolve the same
+        # fixed policy from the inherited environment unless given explicitly.
+        os.environ["COUNTER_POLICY"] = args.policy
     if args.action == "serve":
-        with WorkroomHTTPServer("workroom.sqlite3", args.port, ReadinessHandler) as server:
+        with WorkroomHTTPServer("workroom.sqlite3", args.port, ReadinessHandler,
+                                policy=args.policy) as server:
+            print(f"Workroom listening at http://{args.host}:{server.server_port}", flush=True)
             server.serve_forever()
         return
     exercise = baseline if args.action == "baseline" else trial

@@ -58,6 +58,14 @@ def find_receipt_by_number(db: sqlite3.Connection, request_no: str) -> FirstRece
     return None if row is None else FirstReceipt(**dict(row))
 
 
+def find_receipt_for_line(db: sqlite3.Connection, revision: int, line_id: str) -> FirstReceipt | None:
+    row = db.execute(
+        "SELECT * FROM first_receipts WHERE revision = ? AND line_id = ?",
+        (revision, line_id),
+    ).fetchone()
+    return None if row is None else FirstReceipt(**dict(row))
+
+
 def receipts_for_revision(db: sqlite3.Connection, revision: int) -> tuple[FirstReceipt, ...]:
     rows = db.execute("SELECT * FROM first_receipts WHERE revision = ? ORDER BY rowid", (revision,))
     return tuple(FirstReceipt(**dict(row)) for row in rows)

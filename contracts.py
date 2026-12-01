@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+
+
 class BusinessError(Exception):
     def __init__(self, status: int, code: str, **details):
         super().__init__(code)
@@ -7,6 +10,14 @@ class BusinessError(Exception):
 
     def payload(self) -> dict:
         return {"error": self.code, **self.details}
+
+
+@dataclass(frozen=True)
+class HttpResult:
+    """A handler result carrying an explicit HTTP status (e.g. 202 pending)."""
+
+    status: int
+    payload: dict
 
 
 def object_fields(value, field: str, *names: str) -> dict:

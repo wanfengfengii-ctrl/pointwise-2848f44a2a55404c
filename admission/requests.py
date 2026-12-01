@@ -4,6 +4,7 @@ from admission.commitments import AdmissionDecision, find_admission_decision, re
 from admission.eligibility import find_fulfillable_assignment
 from admission.queries import find_pending_commitment, pending_commitments
 from contracts import BusinessError, identifier, object_fields, positive_integer
+from counter.holds import grouped_line_ids
 from draft.lines import require_line
 from draft.revisions import require_frozen_revision
 from issue.claims import issued_line_ids
@@ -25,7 +26,12 @@ def admit_line(db: sqlite3.Connection, payload: dict) -> dict:
     existing = find_pending_commitment(db, revision, line_id)
     approved = existing is not None or line_id in issued_line_ids(db, revision)
     if not approved:
-        pending = [commitment.line_id for commitment in pending_commitments(db, revision)]
+        grouped = grouped_line_ids(db, revision)
+        pending = [
+            commitment.line_id
+            for commitment in pending_commitments(db, revision)
+            if commitment.line_id not in grouped
+        ]
         approved = find_fulfillable_assignment(db, revision, [*pending, line_id]) is not None
 
     decision = AdmissionDecision(request_no, revision, line_id, approved)
